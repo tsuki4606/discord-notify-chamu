@@ -13,8 +13,9 @@ Discordへの投稿先:
   なければドライラン（投稿内容を画面に出すだけ）。
 
 Twitch:
-  環境変数 TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET があれば有効。
-  なければスキップ（YouTubeとXだけ動く）。
+  環境変数 TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET があれば公式APIを使う。
+  なければ DecAPI（ログイン・キー不要の公開サービス）で配信中かどうかだけ確認する。
+  どちらも配信開始の検出用で、配信タイトルも付ける。
 
 X:
   FxTwitter のプロフィールRSS（ログイン不要）を使う。
@@ -30,6 +31,7 @@ import sys
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
@@ -539,33 +541,75 @@ def twitch_token():
     return _twitch_token["value"]
 
 
+def twitch_live_keyless(login):
+    """DecAPIで配信中かどうかだけ確認する（ログイン・キー不要）。
+    オフライン時は offline_msg の文字列がそのまま返る。
+    配信中は配信時間（例: '1 hour, 2 minutes'）が返る。
+    判定できない応答は例外にして、前回の状態を保ったまま次回再試行する。"""
+    q = urllib.parse.urlencode({"channel": login, "offline_msg": "__OFFLINE__"})
+    text = http_get(f"https://decapi.me/twitch/uptime?{q}").decode("utf-8", "replace").strip()
+    if text == "__OFFLINE__":
+        return False, ""
+    low = text.lower()
+    if not text or "error" in low or "not found" in low or "offline" in low:
+        raise ValueError(f"判定できない応答: {text[:80]!r}")
+    return True, text
+
+
+def twitch_title_keyless(login):
+    """DecAPIで配信タイトルを取得する（キー不要）。失敗したら空文字。"""
+    try:
+        text = http_get(f"https://decapi.me/twitch/title/{urllib.parse.quote(login)}").decode(
+            "utf-8", "replace").strip()
+    except Exception:
+        return ""
+    low = text.lower()
+    if not text or "error" in low or "not found" in low:
+        return ""
+    return text[:200]
+
+
 def check_twitch(creator, state, poster, first_run):
     login = creator.get("twitch")
     if not login:
         return "skip"
+    title = ""
     try:
         token = twitch_token()
     except Exception as e:
         print(f"[twitch] {creator['name']}: 認証失敗 ({e})")
         return "error"
-    if not token:
-        return "skip(認証情報なし)"
-    cid = os.environ["TWITCH_CLIENT_ID"]
-    try:
-        raw = http_get(f"https://api.twitch.tv/helix/streams?user_login={login}",
-                       headers={"Client-Id": cid, "Authorization": f"Bearer {token}"})
-    except Exception as e:
-        print(f"[twitch] {creator['name']}: 取得失敗 ({e})")
-        return "error"
-    data = json.loads(raw).get("data", [])
+    if token:
+        cid = os.environ["TWITCH_CLIENT_ID"]
+        try:
+            raw = http_get(f"https://api.twitch.tv/helix/streams?user_login={login}",
+                           headers={"Client-Id": cid, "Authorization": f"Bearer {token}"})
+        except Exception as e:
+            print(f"[twitch] {creator['name']}: 取得失敗 ({e})")
+            return "error"
+        data = json.loads(raw).get("data", [])
+        is_live = len(data) > 0
+        if is_live:
+            title = data[0].get("title", "")
+    else:
+        # キーが無ければキー不要の方法で確認する（二段階認証・アプリ登録不要）
+        try:
+            is_live, _uptime = twitch_live_keyless(login)
+        except Exception as e:
+            print(f"[twitch] {creator['name']}: 取得失敗 ({e})")
+            return "error"
+        if is_live:
+            title = twitch_title_keyless(login)
     key = f"twitch:{login}"
+    state.setdefault("twitch_live", {})
     was_live = state["twitch_live"].get(key, False)
-    is_live = len(data) > 0
     state["twitch_live"][key] = is_live
     if is_live and not was_live and not first_run:
-        s = data[0]
-        if poster.post(f"🔴 **{creator['name']}** がTwitchで配信開始しました\n"
-                    f"{s.get('title','')}\nhttps://www.twitch.tv/{login}", creator, "twitch"):
+        body = f"🔴 **{creator['name']}** がTwitchで配信開始しました\n"
+        if title:
+            body += f"{title}\n"
+        body += f"https://www.twitch.tv/{login}"
+        if poster.post(body, creator, "twitch"):
             return "ok(配信開始を通知)"
         state["twitch_live"][key] = False  # 投稿失敗分は次回再試行する
         return "error(投稿失敗・次回再試行)"
