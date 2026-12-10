@@ -1,0 +1,12 @@
+{
+  "creators": [
+    {
+      "name": "ちゃむ。",
+      "twitch": "cyamumaru_nextopia",
+      "x_handle": "Cyamumaru",
+      "youtube_channel_id": "UCOTJLWa0yx14W3pk_tq7JdA",
+      "youtube_handle": "@Cyamumaru",
+      "webhook_env": "WEBHOOK_CYAMUMARU"
+    }
+  ]
+}
