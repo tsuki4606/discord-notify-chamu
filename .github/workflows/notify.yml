@@ -4,6 +4,16 @@ on:
   schedule:
     - cron: "3-59/10 * * * *"
   workflow_dispatch:
+    inputs:
+      test:
+        description: "テスト通知（通常実行は none）"
+        type: choice
+        default: none
+        options:
+          - none
+          - youtube
+          - twitch
+          - x
 
 permissions:
   contents: write
@@ -32,7 +42,14 @@ jobs:
         env:
           ENV_FILE: ${{ secrets.ENV_FILE }}
       - name: Run bot once
+        if: github.event_name == 'schedule' || inputs.test == 'none'
         run: python bot.py --once --post
+      - name: Send test notification (latest post)
+        if: github.event_name == 'workflow_dispatch' && (inputs.test == 'youtube' || inputs.test == 'x')
+        run: python bot.py --test-latest "ちゃむ。" --platform ${{ inputs.test }}
+      - name: Send test notification (twitch)
+        if: github.event_name == 'workflow_dispatch' && inputs.test == 'twitch'
+        run: python bot.py --test-post "ちゃむ。" --platform twitch
       - name: Save state
         if: always()
         uses: actions/cache/save@v4
