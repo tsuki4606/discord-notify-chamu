@@ -644,15 +644,77 @@ def run_once(post_enabled):
     return results
 
 
+def test_latest(creator, platform):
+    """過去の最新ポスト/動画を、本番と同じ通知文でテスト送信する。"""
+    poster = Poster(dry_run=False)
+    if platform == "x":
+        handle = creator.get("x_handle")
+        if not handle:
+            print("Xアカウントが登録されていません")
+            return
+        try:
+            raw = http_get(f"https://fxtwitter.com/{handle}/feed.xml")
+        except Exception as e:
+            print(f"Xの取得に失敗しました（{e}）。少し待って再実行してください")
+            return
+        root = ET.fromstring(raw)
+        item = root.find("channel/item")
+        if item is None:
+            print("ポストが見つかりませんでした")
+            return
+        title = item.findtext("title") or ""
+        link = item.findtext("link") or ""
+        text = title.strip()
+        if len(text) > 180:
+            text = text[:180] + "…"
+        poster.post(f"【テスト】𝕏 **{creator['name']}** がポストしました\n{text}\n{link}",
+                    creator, "x")
+    elif platform == "youtube":
+        state = load_state()
+        cid = resolve_channel_id(creator, state)
+        if not cid:
+            print("YouTubeチャンネルが見つかりませんでした")
+            return
+        try:
+            raw = http_get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}")
+        except Exception as e:
+            print(f"YouTubeの取得に失敗しました（{e}）。少し待って再実行してください")
+            return
+        root = ET.fromstring(raw)
+        entry = root.find("atom:entry", NS)
+        if entry is None:
+            print("動画が見つかりませんでした")
+            return
+        title = entry.findtext("atom:title", default="", namespaces=NS)
+        link_el = entry.find("atom:link", NS)
+        link = link_el.get("href") if link_el is not None else ""
+        poster.post(f"【テスト】📺 **{creator['name']}** が新しい動画/配信を投稿しました\n{title}\n{link}",
+                    creator, "youtube")
+    else:
+        print("--platform x か --platform youtube を指定してください")
+
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true", help="1回だけチェックして終了")
     ap.add_argument("--post", action="store_true", help="実際にDiscordへ投稿する（Webhook設定時）")
     ap.add_argument("--test-post", metavar="名前",
                     help="指定した人の投稿先へテスト投稿を1件送る（人ごとのWebhook確認用）")
+    ap.add_argument("--test-latest", metavar="名前",
+                    help="過去の最新ポスト/動画を本番と同じ通知文でテスト送信する（--platform必須）")
     ap.add_argument("--platform", choices=["youtube", "twitch", "x"],
                     help="--test-post と一緒に使う: そのプラットフォーム専用の投稿先へ送る")
     args = ap.parse_args()
+    if args.test_latest:
+        with open(CREATORS_FILE, encoding="utf-8") as f:
+            creators = json.load(f)["creators"]
+        target = next((c for c in creators if c["name"] == args.test_latest), None)
+        if not target:
+            print(f"「{args.test_latest}」という名前の登録がありません")
+            return
+        test_latest(target, args.platform)
+        return
     if args.test_post:
         with open(CREATORS_FILE, encoding="utf-8") as f:
             creators = json.load(f)["creators"]
