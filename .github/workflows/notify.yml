@@ -2,7 +2,7 @@ name: discord-notify-chamu
 
 on:
   schedule:
-    - cron: "3-59/10 * * * *"
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
     inputs:
       test:
@@ -43,7 +43,11 @@ jobs:
           ENV_FILE: ${{ secrets.ENV_FILE }}
       - name: Run bot once
         if: github.event_name == 'schedule' || inputs.test == 'none'
-        run: python bot.py --once --post
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            python bot.py --once --post
+            if [ "$i" -lt 10 ]; then sleep 30; fi
+          done
       - name: Send test notification (latest post)
         if: github.event_name == 'workflow_dispatch' && (inputs.test == 'youtube' || inputs.test == 'x')
         run: python bot.py --test-latest "ちゃむ。" --platform ${{ inputs.test }}
