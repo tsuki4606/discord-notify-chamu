@@ -122,45 +122,57 @@ class Poster:
             return url
         return None
 
+    @classmethod
+    def valid_webhooks(cls, value):
+        # カンマ区切りで複数書けば、複数のサーバーへ同じ通知を送る。
+        urls = []
+        for part in (value or "").split(","):
+            url = cls.valid_webhook(part)
+            if url and url not in urls:
+                urls.append(url)
+        return urls
+
     def __init__(self, dry_run):
         self.force_dry = dry_run
-        self.default_webhook = self.valid_webhook(os.environ.get("DISCORD_WEBHOOK_URL"))
-        if not self.default_webhook:
+        self.default_webhooks = self.valid_webhooks(os.environ.get("DISCORD_WEBHOOK_URL"))
+        if not self.default_webhooks:
             print("[poster] DISCORD_WEBHOOK_URL 未設定（人ごとの専用Webhookがあればそちらは有効）")
 
-    def webhook_for(self, creator, platform=None):
+    def webhooks_for(self, creator, platform=None):
         # 優先順位: 人×プラットフォーム専用 → 人専用 → 共通
         if creator and creator.get("webhook_env"):
             base = creator["webhook_env"]
             if platform:
                 key = f"{base}_{platform.upper()}"
-                url = self.valid_webhook(os.environ.get(key))
-                if url:
-                    return url, key
-            url = self.valid_webhook(os.environ.get(base))
-            if url:
-                return url, base
-        return self.default_webhook, "DISCORD_WEBHOOK_URL（共通）"
+                urls = self.valid_webhooks(os.environ.get(key))
+                if urls:
+                    return urls, key
+            urls = self.valid_webhooks(os.environ.get(base))
+            if urls:
+                return urls, base
+        return self.default_webhooks, "DISCORD_WEBHOOK_URL（共通）"
 
     def post(self, text, creator=None, platform=None):
-        url, label = self.webhook_for(creator, platform)
+        urls, label = self.webhooks_for(creator, platform)
         if self.force_dry:
-            who = f" → 投稿先: {label}" if creator else ""
+            who = f" → 投稿先: {label}（{len(urls)}件）" if creator else ""
             print(f"[dry-run]{who}\n{text}\n---")
             return True
-        if not url:
+        if not urls:
             # 投稿先がまだ無い（Webhook未登録・見本のまま等）ときは
             # 既読にせず保留する。後からWebhookを登録すれば、
             # その間に来た新着も次回にまとめて届く。
             print(f"[poster] 投稿先未設定のため保留（{label}）: {text.splitlines()[0][:60]}")
             return False
-        try:
-            http_post_json(url, {"content": text})
-            print(f"[poster] 投稿した（{label}）: {text.splitlines()[0][:60]}")
-            return True
-        except Exception as e:
-            print(f"[poster] 投稿失敗（{label}）: {e}")
-            return False
+        ok = True
+        for url in urls:
+            try:
+                http_post_json(url, {"content": text})
+                print(f"[poster] 投稿した（{label}）: {text.splitlines()[0][:60]}")
+            except Exception as e:
+                print(f"[poster] 投稿失敗（{label}）: {e}")
+                ok = False
+        return ok
 
 
 # ---------- YouTube ----------
